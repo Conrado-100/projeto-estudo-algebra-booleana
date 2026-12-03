@@ -5,6 +5,15 @@
 const TruthBuilderLab = {
   expression: "A . B + C . ~D",
 
+  escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  },
+
   render(container) {
     container.innerHTML = `
       <div class="card-box">
@@ -130,10 +139,10 @@ const TruthBuilderLab = {
       `;
 
       vars.forEach(v => {
-        tableHtml += `<th style="padding: 0.6rem; text-align: center;">${v}</th>`;
+        tableHtml += `<th style="padding: 0.6rem; text-align: center;">${this.escapeHtml(v)}</th>`;
       });
 
-      tableHtml += `<th style="padding: 0.6rem; text-align: center; color: var(--primary);">Y = ${this.expression}</th>
+      tableHtml += `<th style="padding: 0.6rem; text-align: center; color: var(--primary);">Y = ${this.escapeHtml(this.expression)}</th>
             </tr>
           </thead>
           <tbody>`;

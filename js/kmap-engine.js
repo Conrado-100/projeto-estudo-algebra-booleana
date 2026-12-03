@@ -72,51 +72,88 @@ const KMapEngine = {
    */
   quineMcCluskey(numVars, minterms) {
     const varNames = numVars === 2 ? ['A', 'B'] : (numVars === 3 ? ['A', 'B', 'C'] : ['A', 'B', 'C', 'D']);
-    
     let terms = minterms.map(m => m.toString(2).padStart(numVars, '0'));
-    let primeImplicants = new Set();
+    const primeImplicants = new Set();
 
     while (terms.length > 0) {
-      let nextTerms = new Set();
-      let used = new Array(terms.length).fill(false);
+      const nextTerms = new Set();
+      const used = new Set();
 
       for (let i = 0; i < terms.length; i++) {
         for (let j = i + 1; j < terms.length; j++) {
           let diffCount = 0;
           let diffIndex = -1;
-
           for (let k = 0; k < numVars; k++) {
             if (terms[i][k] !== terms[j][k]) {
               diffCount++;
               diffIndex = k;
             }
           }
-
           if (diffCount === 1) {
-            let combined = terms[i].substring(0, diffIndex) + '-' + terms[i].substring(diffIndex + 1);
-            nextTerms.add(combined);
-            used[i] = true;
-            used[j] = true;
+            nextTerms.add(terms[i].substring(0, diffIndex) + '-' + terms[i].substring(diffIndex + 1));
+            used.add(i);
+            used.add(j);
           }
         }
       }
 
-      for (let i = 0; i < terms.length; i++) {
-        if (!used[i]) {
-          primeImplicants.add(terms[i]);
+      terms.forEach((term, index) => {
+        if (!used.has(index)) primeImplicants.add(term);
+      });
+      terms = [...nextTerms];
+    }
+
+    const implicants = [...primeImplicants].map(pattern => {
+      const covered = new Set();
+      for (let minterm = 0; minterm < Math.pow(2, numVars); minterm++) {
+        const binary = minterm.toString(2).padStart(numVars, '0');
+        if ([...pattern].every((bit, index) => bit === '-' || bit === binary[index])) {
+          if (minterms.includes(minterm)) covered.add(minterm);
+        }
+      }
+      return { pattern, covered };
+    }).filter(implicant => implicant.covered.size > 0);
+
+    let best = null;
+    for (let mask = 0; mask < Math.pow(2, implicants.length); mask++) {
+      const chosen = [];
+      const coverage = new Set();
+      let literals = 0;
+
+      for (let i = 0; i < implicants.length; i++) {
+        if ((mask & (1 << i)) !== 0) {
+          chosen.push(implicants[i]);
+          implicants[i].covered.forEach(minterm => coverage.add(minterm));
+          literals += [...implicants[i].pattern].filter(bit => bit !== '-').length;
         }
       }
 
-      terms = Array.from(nextTerms);
+      if (![...minterms].every(minterm => coverage.has(minterm))) continue;
+      if (!best ||
+          chosen.length < best.chosen.length ||
+          (chosen.length === best.chosen.length && literals < best.literals)) {
+        best = { chosen, literals };
+      }
     }
 
-    const formattedTerms = Array.from(primeImplicants).map(term => {
-      let str = '';
+    if (!best) return minterms.join(' + ');
+
+    const formattedTerms = best.chosen.map(implicant => {
+      let expression = '';
       for (let i = 0; i < numVars; i++) {
-        if (term[i] === '1') str += varNames[i];
-        else if (term[i] === '0') str += varNames[i] + '̄';
+        if (implicant.pattern[i] === '1') {
+          expression += varNames[i];
+        } else if (implicant.pattern[i] === '0') {
+          const barred = {
+            A: 'Ā',
+            B: 'B̄',
+            C: 'C̄',
+            D: 'D̄'
+          };
+          expression += barred[varNames[i]];
+        }
       }
-      return str || '1';
+      return expression || '1';
     });
 
     return formattedTerms.join(' + ');

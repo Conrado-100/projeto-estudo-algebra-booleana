@@ -4,50 +4,208 @@
 const LogicEngine = {
   // Avalia uma expressão booleana dadas as variáveis em um objeto (ex: {A: 1, B: 0})
   evaluate(expression, inputs) {
-    // PASSO 1: substitui keywords de palavras inteiras com \b ANTES de remover espaços.
-    // - XNOR é protegido antes de XOR e OR para evitar captura errada.
-    // - XOR é convertido para ^ (XOR bitwise de inteiros 0/1), o que funciona
-    //   corretamente em encadeamentos (A XOR B XOR C) porque ^ retorna número,
-    //   não boolean — evitando o problema de boolean !== number do operador !==.
-    // - XNOR = NOT XOR = !(A^B), representado como (~(A^B)&1) para manter 0/1.
-    //   Usamos a identidade: A XNOR B = 1-(A^B) para operandos binários.
-    let sanitized = expression
-      .replace(/\bXNOR\b/g, '_XNOR_') // protege XNOR antes de XOR e OR
-      .replace(/\bXOR\b/g,  '^')       // XOR → ^ (bitwise, correto para 0/1)
-      .replace(/\bAND\b/g,  '&&')
-      .replace(/\bOR\b/g,   '||')
-      .replace(/\bNOT\b/g,  '!')
-      .replace(/\s+/g,      '')        // remove espaços depois das keywords
-      .replace(/_XNOR_/g,   '===')    // XNOR → === (após espaços removidos)
-      .replace(/\./g,        '&&')    // ponto → AND
-      .replace(/\+/g,        '||')    // mais → OR
-      .replace(/\^(?!=)/g,   '^');    // mantém ^ (XOR bitwise) sem alterar ^=
-
-    // PASSO 2: substitui variáveis negadas (A', ~A) ANTES de converter ~ em !
-    // para que ~(expr) não perca o ~ antes de parêntese.
-    Object.keys(inputs).forEach(varName => {
-      const val = inputs[varName] ? 1 : 0;
-      const regexNot = new RegExp(`~${varName}|${varName}'`, 'g');
-      sanitized = sanitized.replace(regexNot, val ? '0' : '1');
-    });
-
-    // PASSO 3: converte ~ restante (ex: ~(A.B), ~~A) em operador JS !
-    sanitized = sanitized.replace(/~/g, '!');
-
-    // PASSO 4: substitui variáveis normais
-    Object.keys(inputs).forEach(varName => {
-      const val = inputs[varName] ? 1 : 0;
-      const regexVar = new RegExp(`\\b${varName}\\b`, 'g');
-      sanitized = sanitized.replace(regexVar, val.toString());
-    });
-
     try {
-      // Avaliação segura da expressão
-      return Function(`"use strict"; return (${sanitized}) ? 1 : 0;`)();
+      return this._parseExpression(expression, inputs) ? 1 : 0;
     } catch (e) {
       console.error("Erro ao avaliar expressão:", expression, e);
       return 0;
     }
+  },
+
+  _parseExpression(expression, inputs) {
+    const source = expression == null ? '' : String(expression).trim();
+    let position = 0;
+
+    const skipSpaces = () => {
+      while (position < source.length && /\s/.test(source[position])) position++;
+    };
+
+    const readKeyword = () => {
+      skipSpaces();
+      const remaining = source.slice(position);
+      const operators = ['XNOR', 'XOR', 'AND', 'NOT', 'OR'];
+      for (const operator of operators) {
+        if (remaining.toUpperCase().startsWith(operator)) {
+          return remaining.slice(0, operator.length);
+        }
+      }
+      if (/^[A-Za-z]/.test(remaining)) return remaining[0];
+      return null;
+    };
+
+    const parsePrimary = () => {
+      skipSpaces();
+      if (source[position] === '(') {
+        position++;
+        const value = parseOr();
+        skipSpaces();
+        if (source[position] !== ')') throw new Error('Parêntese fechado ausente.');
+        position++;
+        return value;
+      }
+      if (source[position] === '~' || source[position] === '!') {
+        position++;
+        return !parsePrimary();
+      }
+
+      const barredVariables = {
+        'Ā': 'A',
+        'B̄': 'B',
+        'C̄': 'C',
+        'D̄': 'D'
+      };
+      const barredName = Object.keys(barredVariables).find(symbol =>
+        source.startsWith(symbol, position)
+      );
+      if (barredName) {
+        position += barredName.length;
+        const name = barredVariables[barredName];
+        if (!Object.prototype.hasOwnProperty.call(inputs, name)) {
+          throw new Error(`Variável "${name}" não foi definida.`);
+        }
+        let value = inputs[name] ? false : true;
+        while (position < source.length) {
+          const nextBar = Object.keys(barredVariables).find(symbol =>
+            source.startsWith(symbol, position)
+          );
+          if (nextBar) {
+            position += nextBar.length;
+            const nextName = barredVariables[nextBar];
+            if (!Object.prototype.hasOwnProperty.call(inputs, nextName)) {
+              throw new Error(`Variável "${nextName}" não foi definida.`);
+            }
+            value = value && (inputs[nextName] ? false : true);
+          } else if (/^[A-D]$/.test(source[position] || '')) {
+            const nextName = source[position];
+            position++;
+            if (!Object.prototype.hasOwnProperty.call(inputs, nextName)) {
+              throw new Error(`Variável "${nextName}" não foi definida.`);
+            }
+            value = value && (inputs[nextName] ? true : false);
+          } else {
+            break;
+          }
+        }
+        return value;
+      }
+
+      const keyword = readKeyword();
+      if (keyword) {
+        const upper = keyword.toUpperCase();
+        if (upper === 'NOT') {
+          position += keyword.length;
+          return !parsePrimary();
+        }
+        if (['AND', 'OR', 'XOR', 'XNOR'].includes(upper)) {
+          throw new Error(`Operador "${keyword}" encontrado fora de uma expressão.`);
+        }
+        if (!/^[A-Z]$/.test(upper)) throw new Error('Variável inválida.');
+        position += keyword.length;
+        const name = keyword.toUpperCase();
+        if (!Object.prototype.hasOwnProperty.call(inputs, name)) {
+          throw new Error(`Variável "${name}" não foi definida.`);
+        }
+        let value = inputs[name] ? 1 : 0;
+        if (source[position] === "'") {
+          position++;
+          value = value ? 0 : 1;
+        }
+        let result = value === 1;
+        while (/^[A-D]$/.test(source[position] || '') ||
+               Object.keys(barredVariables).some(symbol => source.startsWith(symbol, position))) {
+          const nextBar = Object.keys(barredVariables).find(symbol =>
+            source.startsWith(symbol, position)
+          );
+          if (nextBar) {
+            position += nextBar.length;
+            const nextName = barredVariables[nextBar];
+            if (!Object.prototype.hasOwnProperty.call(inputs, nextName)) {
+              throw new Error(`Variável "${nextName}" não foi definida.`);
+            }
+            result = result && (inputs[nextName] ? false : true);
+          } else {
+            const nextName = source[position];
+            position++;
+            if (!Object.prototype.hasOwnProperty.call(inputs, nextName)) {
+              throw new Error(`Variável "${nextName}" não foi definida.`);
+            }
+            result = result && (inputs[nextName] ? true : false);
+          }
+        }
+        return result;
+      }
+
+      if (/^[01]$/.test(source[position] || '')) {
+        const value = source[position] === '1';
+        position++;
+        return value;
+      }
+      throw new Error(`Símbolo inválido na posição ${position}.`);
+    };
+
+    const parseAnd = () => {
+      let value = parsePrimary();
+      while (true) {
+        skipSpaces();
+        if (source[position] === '.') {
+          position++;
+          const right = parsePrimary();
+          value = value && right;
+        } else if (source.slice(position, position + 3).toUpperCase() === 'AND') {
+          position += 3;
+          const right = parsePrimary();
+          value = value && right;
+        } else {
+          break;
+        }
+      }
+      return value;
+    };
+
+    const parseXor = () => {
+      let value = parseAnd();
+      while (true) {
+        skipSpaces();
+        if (source[position] === '^') {
+          position++;
+          value = value !== parseAnd();
+        } else if (source.slice(position, position + 3).toUpperCase() === 'XOR') {
+          position += 3;
+          value = value !== parseAnd();
+        } else if (source.slice(position, position + 4).toUpperCase() === 'XNOR') {
+          position += 4;
+          value = value === parseAnd();
+        } else {
+          break;
+        }
+      }
+      return value;
+    };
+
+    const parseOr = () => {
+      let value = parseXor();
+      while (true) {
+        skipSpaces();
+        if (source[position] === '+') {
+          position++;
+          const right = parseXor();
+          value = value || right;
+        } else if (source.slice(position, position + 2).toUpperCase() === 'OR') {
+          position += 2;
+          const right = parseXor();
+          value = value || right;
+        } else {
+          break;
+        }
+      }
+      return value;
+    };
+
+    if (!source) throw new Error('Expressão vazia.');
+    const result = parseOr();
+    skipSpaces();
+    if (position !== source.length) throw new Error(`Texto inesperado em "${source.slice(position)}".`);
+    return result;
   },
 
   // Extrai as variáveis únicas de uma expressão booleana (letras maiúsculas A-Z)
